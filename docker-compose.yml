@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: thientu-pgsql
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./config/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    networks:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    container_name: thientu-redis
+    restart: unless-stopped
+    environment:
+      REDIS_USERNAME: ${REDIS_USERNAME:?set REDIS_USERNAME in .env}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/users.acl <<EOF
+        user default off
+        user ${REDIS_USERNAME:?set REDIS_USERNAME in .env} on >${REDIS_PASSWORD:?set REDIS_PASSWORD in .env} ~* +@all
+        EOF
+        exec redis-server /usr/local/etc/redis/redis.conf --aclfile /tmp/users.acl
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user $$REDIS_USERNAME --pass $$REDIS_PASSWORD ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    volumes:
+      - ./data/redis:/data
+      - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    networks:
+      - backend
+
+  npm:
+    image: jc21/nginx-proxy-manager:latest
+    container_name: thientu-npm
+    restart: unless-stopped
+    environment:
+      DISABLE_IPV6: "true"
+      TZ: ${TZ}
+    ports:
+      - "80:80"
+      - "81:81"
+      - "443:443"
+    volumes:
+      - ./data/npm/data:/data
+      - ./data/npm/letsencrypt:/etc/letsencrypt
+    networks:
+      - backend
+      - edge
+
+  wg:
+    image: ghcr.io/wgdashboard/wgdashboard:latest
+    container_name: thientu-wg
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      wgd_port: ${WGDASHBOARD_PORT}
+      username: ${WGDASHBOARD_USERNAME}
+      password: ${WGDASHBOARD_PASSWORD}
+      public_ip: ${WG_PUBLIC_IP}
+      global_dns: ${WG_GLOBAL_DNS}
+      wg_autostart: ${WG_AUTOSTART}
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "${WGDASHBOARD_PORT:-10086}:10086/tcp"
+      - "${WG_PORT:-51820}:51820/udp"
+    volumes:
+      - ./data/wgdashboard:/data
+      - ./data/wgdashboard/wireguard:/etc/wireguard
+      - ./data/wgdashboard/amneziawg:/etc/amnezia/amneziawg
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
+  edge:
+    driver: bridge
