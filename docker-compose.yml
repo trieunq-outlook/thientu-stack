@@ -1,7 +1,9 @@
+version: '3.8'
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: thientu-pgsql
+    container_name: machineai-pgsql
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -16,17 +18,27 @@ services:
       retries: 5
       start_period: 20s
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # BIND TO LOCALHOST ONLY: Only apps inside this VPS can access port 5432.
+      # Change to "5432:5432" if you want to open it completely to the public internet.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
       - ./config/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
     networks:
-      - backend
+      - machineai-vpc
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # Allows container to talk to services running natively on VPS Local
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 3000M
 
   redis:
     image: redis:7-alpine
-    container_name: thientu-redis
+    container_name: machineai-redis
     restart: unless-stopped
+    user: root
     environment:
       REDIS_USERNAME: ${REDIS_USERNAME:?set REDIS_USERNAME in .env}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
@@ -46,21 +58,29 @@ services:
       retries: 5
       start_period: 5s
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - ./data/redis:/data
       - ./config/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
     networks:
-      - backend
+      - machineai-vpc
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2000M
 
   npm:
     image: jc21/nginx-proxy-manager:latest
-    container_name: thientu-npm
+    container_name: machineai-npm
     restart: unless-stopped
     environment:
       DISABLE_IPV6: "true"
       TZ: ${TZ}
     ports:
+      # Public ports must remain bound to 0.0.0.0 (default) to serve traffic from the internet
       - "80:80"
       - "81:81"
       - "443:443"
@@ -68,12 +88,19 @@ services:
       - ./data/npm/data:/data
       - ./data/npm/letsencrypt:/etc/letsencrypt
     networks:
-      - backend
+      - machineai-vpc
       - edge
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
 
   wg:
     image: ghcr.io/wgdashboard/wgdashboard:latest
-    container_name: thientu-wg
+    container_name: machineai-wg
     restart: unless-stopped
     environment:
       TZ: ${TZ}
@@ -93,10 +120,17 @@ services:
       - ./data/wgdashboard/wireguard:/etc/wireguard
       - ./data/wgdashboard/amneziawg:/etc/amnezia/amneziawg
     networks:
-      - backend
+      - machineai-vpc
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
 
 networks:
-  backend:
+  machineai-vpc:
     driver: bridge
   edge:
     driver: bridge
